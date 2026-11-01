@@ -1,3 +1,4 @@
+import CoreWLAN
 import Foundation
 import Security
 import SystemConfiguration
@@ -6,7 +7,7 @@ import SystemConfiguration
 /// Secrets are never shown: Vigil reports which file holds one and what kind it is, not its value.
 enum Leaks {
     static func checks() -> [Check] {
-        [sshKeys(), secrets(), trustedCertificates(), proxy(), dns(), computerName(), backups()]
+        [sshKeys(), secrets(), envFiles(), trustedCertificates(), proxy(), dns(), wifi(), computerName(), backups()]
     }
 
     static let home = NSHomeDirectory()
@@ -24,15 +25,16 @@ enum Leaks {
                   let text = try? String(contentsOfFile: path, encoding: .utf8),
                   let protected = isPassphraseProtected(privateKey: text)
             else { continue }
-            items.append(Item(name: file, detail: protected ? "Protected with a passphrase" : "No passphrase",
+            items.append(Item(name: file, detail: protected ? L("Protected with a passphrase") : L("No passphrase"),
                               path: path, status: protected ? .pass : .warn))
         }
         let open = items.filter { $0.status == .warn }
         return Check(
-            title: "SSH Keys",
-            detail: items.isEmpty ? "No private SSH keys found."
-                : open.isEmpty ? "Every private key is protected with a passphrase."
-                : "\(open.count) private \(open.count == 1 ? "key has" : "keys have") no passphrase. Any app that reads the file can sign in to your servers as you.",
+            id: "ssh-keys", title: L("SSH Keys"),
+            detail: items.isEmpty ? L("No private SSH keys found.")
+                : open.isEmpty ? L("Every private key is protected with a passphrase.")
+                : L(count: open.count, "1 private key has no passphrase. Any app that reads the file can sign in to your servers as you.",
+                    "%d private keys have no passphrase. Any app that reads the file can sign in to your servers as you."),
             status: open.isEmpty ? .pass : .warn, items: items
         )
     }
@@ -58,6 +60,7 @@ enum Leaks {
     // MARK: Tokens and passwords in plain text
 
     /// Patterns for secrets typed into a shell or saved in a file. Order matters: specific formats come first.
+    /// Kinds are English; they are translated when shown.
     static let patterns: [(kind: String, regex: Regex<AnyRegexOutput>)] = [
         ("private key", try! Regex(#"-----BEGIN [A-Z ]*PRIVATE KEY-----"#)),
         ("GitHub token", try! Regex(#"\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})"#)),
@@ -85,6 +88,17 @@ enum Leaks {
         ("/.config/gh/hosts.yml", "GitHub token", try! Regex(#"oauth_token\s*:"#)),
     ]
 
+    /// Kinds of secret found in a text, translated, and how many lines hold one.
+    static func scan(_ text: String) -> (kinds: [String], lines: Int) {
+        var kinds: [String] = [], lines = 0
+        for line in text.split(separator: "\n") {
+            guard let kind = patterns.first(where: { line.firstMatch(of: $0.regex) != nil })?.kind else { continue }
+            lines += 1
+            if !kinds.contains(L(kind)) { kinds.append(L(kind)) }
+        }
+        return (kinds, lines)
+    }
+
     static func secrets() -> Check {
         var items: [Item] = []
 
@@ -94,16 +108,10 @@ enum Leaks {
             .filter { $0.hasSuffix(".history") }.map { "\(sessions)/\($0)" }
         for path in histories {
             guard let data = FileManager.default.contents(atPath: path) else { continue }
-            var kinds: [String] = [], lines = 0
-            for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
-                let found = patterns.filter { line.firstMatch(of: $0.regex) != nil }.map(\.kind)
-                guard let first = found.first else { continue }
-                lines += 1
-                if !kinds.contains(first) { kinds.append(first) }
-            }
-            if lines > 0 {
+            let found = scan(String(decoding: data, as: UTF8.self))
+            if found.lines > 0 {
                 items.append(Item(name: (path as NSString).lastPathComponent,
-                                  detail: "\(lines) \(lines == 1 ? "command contains" : "commands contain") \(list(kinds))",
+                                  detail: L(count: found.lines, "1 command contains: %@", "%d commands contain: %@", found.kinds.joined(separator: ", ")),
                                   path: path, status: .warn))
             }
         }
@@ -111,15 +119,86 @@ enum Leaks {
         for file in credentialFiles {
             let path = home + file.path
             guard let text = try? String(contentsOfFile: path, encoding: .utf8), text.firstMatch(of: file.regex) != nil else { continue }
-            items.append(Item(name: "~" + file.path, detail: "Saved \(file.kind) in plain text", path: path, status: .warn))
+            items.append(Item(name: "~" + file.path, detail: L("Saved in plain text: %@", L(file.kind)), path: path, status: .warn))
         }
 
         return Check(
-            title: "Passwords and Tokens in Plain Text",
-            detail: items.isEmpty ? "No passwords or access tokens in your shell history or common config files."
-                : "\(items.count) \(items.count == 1 ? "file keeps" : "files keep") passwords or tokens unencrypted. Any app you run can read them. Remove them and use the keychain instead.",
+            id: "secrets", title: L("Passwords and Tokens in Plain Text"),
+            detail: items.isEmpty ? L("No passwords or access tokens in your shell history or common config files.")
+                : L(count: items.count, "1 file keeps passwords or tokens unencrypted. Any app you run can read it. Remove them and use the keychain instead.",
+                    "%d files keep passwords or tokens unencrypted. Any app you run can read them. Remove them and use the keychain instead."),
             status: items.isEmpty ? .pass : .warn, items: items
         )
+    }
+
+    // MARK: .env files
+
+    /// Folders in your home that macOS protects with a permission prompt, or that hold no projects.
+    static let skippedHomeFolders: Set<String> = ["Library", "Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Public", "Applications"]
+    /// Folders inside projects that hold dependencies or build output, never your own .env.
+    static let skippedFolders: Set<String> = ["node_modules", ".git", "vendor", "Pods", "DerivedData", ".build", "build", "dist", ".venv", "venv", "__pycache__", ".next", "target"]
+
+    /// `.env` files in project folders, which often hold API keys and end up in Git by accident.
+    /// Desktop, Documents and Downloads are skipped, because reading them would make macOS ask you for permission.
+    static func envFiles() -> Check {
+        var items: [Item] = []
+        let roots = ((try? FileManager.default.contentsOfDirectory(atPath: home)) ?? [])
+            .filter { !$0.hasPrefix(".") && !skippedHomeFolders.contains($0) }
+            .map { URL(fileURLWithPath: home).appendingPathComponent($0) }
+        let deadline = Date.now.addingTimeInterval(4)
+        for root in roots {
+            guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey],
+                                                              options: [.skipsPackageDescendants]) else { continue }
+            for case let url as URL in walker {
+                if Date.now > deadline { break }
+                let name = url.lastPathComponent
+                if walker.level > 6 || skippedFolders.contains(name) { walker.skipDescendants(); continue }
+                guard name == ".env" || (name.hasPrefix(".env.") && !["example", "sample", "template", "dist", "defaults"].contains(url.pathExtension)),
+                      let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 256_000,
+                      let text = try? String(contentsOf: url, encoding: .utf8)
+                else { continue }
+                let found = scan(text)
+                guard found.lines > 0 else { continue }
+                let ignored = isIgnoredByGit(url)
+                let path = url.path.replacingOccurrences(of: home, with: "~")
+                items.append(Item(name: path,
+                                  detail: (ignored == false ? L("Not ignored by Git, so it can end up online · ") : "")
+                                      + L(count: found.lines, "1 secret", "%d secrets"),
+                                  path: url.path, status: ignored == false ? .warn : .info))
+            }
+        }
+        items.sort { $0.status > $1.status }
+        let exposed = items.filter { $0.status == .warn }
+        return Check(
+            id: "env-files", title: L(".env Files"),
+            detail: items.isEmpty ? L("No .env files with keys or passwords in your project folders.")
+                : !exposed.isEmpty ? L(count: exposed.count, "1 .env file with secrets isn't ignored by Git. One commit and the keys are public.",
+                                       "%d .env files with secrets aren't ignored by Git. One commit and the keys are public.")
+                : L(count: items.count, "1 .env file holds keys or passwords. It's ignored by Git; keep it out of shared folders and backups too.",
+                    "%d .env files hold keys or passwords. They're ignored by Git; keep them out of shared folders and backups too."),
+            status: !exposed.isEmpty ? .warn : items.isEmpty ? .pass : .info, items: items
+        )
+    }
+
+    /// Whether a file in a Git repository is listed in a .gitignore, or nil outside a repository.
+    /// Reads .gitignore files directly, so it needs no Git installed. Simple name patterns like `.env*` are understood;
+    /// patterns with folders are not.
+    static func isIgnoredByGit(_ file: URL) -> Bool? {
+        let name = file.lastPathComponent
+        var folder = file.deletingLastPathComponent()
+        while folder.path.hasPrefix(home) && folder.path != home {
+            if let rules = try? String(contentsOf: folder.appendingPathComponent(".gitignore"), encoding: .utf8) {
+                for line in rules.split(separator: "\n") {
+                    var pattern = line.trimmingCharacters(in: .whitespaces)
+                    if pattern.hasPrefix("**/") { pattern.removeFirst(3) }
+                    if pattern.hasPrefix("/") { pattern.removeFirst() }
+                    if !pattern.isEmpty, !pattern.hasPrefix("#"), !pattern.hasPrefix("!"), fnmatch(pattern, name, 0) == 0 { return true }
+                }
+            }
+            if FileManager.default.fileExists(atPath: folder.appendingPathComponent(".git").path) { return false }
+            folder = folder.deletingLastPathComponent()
+        }
+        return nil
     }
 
     // MARK: Trusted certificates
@@ -127,19 +206,20 @@ enum Leaks {
     /// Root certificates that you, an app or an administrator added. Apple's own roots aren't listed here.
     static func trustedCertificates() -> Check {
         var items: [Item] = []
-        for (domain, whose) in [(SecTrustSettingsDomain.user, "Added for you"), (.admin, "Added for all users")] {
+        for (domain, whose) in [(SecTrustSettingsDomain.user, L("Added for you")), (.admin, L("Added for all users"))] {
             var certificates: CFArray?
             guard SecTrustSettingsCopyCertificates(domain, &certificates) == errSecSuccess,
                   let certificates = certificates as? [SecCertificate] else { continue }
             for certificate in certificates where isTrustedAsRoot(certificate, in: domain) {
-                let name = SecCertificateCopySubjectSummary(certificate) as String? ?? "Unnamed certificate"
+                let name = SecCertificateCopySubjectSummary(certificate) as String? ?? L("Unnamed certificate")
                 items.append(Item(name: name, detail: whose, status: .warn))
             }
         }
         return Check(
-            title: "Trusted Certificates",
-            detail: items.isEmpty ? "Only Apple's built-in certificates can vouch for websites."
-                : "\(items.count) added \(items.count == 1 ? "certificate can" : "certificates can") vouch for any website. Whoever holds its key can read your encrypted traffic. Remove it in Keychain Access unless you added it, for example for development.",
+            id: "certificates", title: L("Trusted Certificates"),
+            detail: items.isEmpty ? L("Only Apple's built-in certificates can vouch for websites.")
+                : L(count: items.count, "1 added certificate can vouch for any website. Whoever holds its key can read your encrypted traffic. Remove it in Keychain Access unless you added it, for example for development.",
+                    "%d added certificates can vouch for any website. Whoever holds their keys can read your encrypted traffic. Remove them in Keychain Access unless you added them, for example for development."),
             status: items.isEmpty ? .pass : .warn, items: items
         )
     }
@@ -161,21 +241,21 @@ enum Leaks {
     static func proxy() -> Check {
         let settings = SCDynamicStoreCopyProxies(nil) as? [String: Any] ?? [:]
         var items: [Item] = []
-        for (kind, enable, host, port) in [("Web", "HTTPEnable", "HTTPProxy", "HTTPPort"),
-                                            ("Secure web", "HTTPSEnable", "HTTPSProxy", "HTTPSPort"),
-                                            ("SOCKS", "SOCKSEnable", "SOCKSProxy", "SOCKSPort")]
+        for (kind, enable, host, port) in [(L("Web proxy"), "HTTPEnable", "HTTPProxy", "HTTPPort"),
+                                            (L("Secure web proxy"), "HTTPSEnable", "HTTPSProxy", "HTTPSPort"),
+                                            (L("SOCKS proxy"), "SOCKSEnable", "SOCKSProxy", "SOCKSPort")]
         where settings[enable] as? Int == 1 {
             let address = (settings[host] as? String ?? "?") + ((settings[port] as? Int).map { ":\($0)" } ?? "")
-            items.append(Item(name: address, detail: "\(kind) proxy", status: .warn))
+            items.append(Item(name: address, detail: kind, status: .warn))
         }
         if settings["ProxyAutoConfigEnable"] as? Int == 1 {
-            items.append(Item(name: settings["ProxyAutoConfigURLString"] as? String ?? "Automatic configuration",
-                              detail: "Proxy configuration file", status: .warn))
+            items.append(Item(name: settings["ProxyAutoConfigURLString"] as? String ?? L("Automatic configuration"),
+                              detail: L("Proxy configuration file"), status: .warn))
         }
         return Check(
-            title: "Proxy",
-            detail: items.isEmpty ? "Your traffic goes straight to the internet, not through a proxy."
-                : "Your traffic goes through a proxy, which can see and change what isn't encrypted. Malware sets one up quietly. Make sure you or your organization did.",
+            id: "proxy", title: L("Proxy"),
+            detail: items.isEmpty ? L("Your traffic goes straight to the internet, not through a proxy.")
+                : L("Your traffic goes through a proxy, which can see and change what isn't encrypted. Malware sets one up quietly. Make sure you or your organization did."),
             status: items.isEmpty ? .pass : .warn, pane: .network, items: items
         )
     }
@@ -192,14 +272,39 @@ enum Leaks {
         let manual = primary.flatMap {
             (SCDynamicStoreCopyValue(store, "Setup:/Network/Service/\($0)/DNS" as CFString) as? [String: Any])?["ServerAddresses"] as? [String]
         } ?? []
-        let items = manual.map { Item(name: $0, detail: knownResolvers[$0].map { "\($0) public DNS" } ?? "Set by hand") }
+        let items = manual.map { Item(name: $0, detail: knownResolvers[$0].map { L("%@ public DNS", $0) } ?? L("Set by hand")) }
         let unknown = manual.filter { knownResolvers[$0] == nil }
         return Check(
-            title: "DNS Servers",
-            detail: manual.isEmpty ? "Uses the DNS servers your network provides."
-                : unknown.isEmpty ? "Set by hand to a well-known public DNS service."
-                : "Set by hand. Whoever runs a DNS server decides which website a name leads to. Make sure you recognize it.",
+            id: "dns", title: L("DNS Servers"),
+            detail: manual.isEmpty ? L("Uses the DNS servers your network provides.")
+                : unknown.isEmpty ? L("Set by hand to a well-known public DNS service.")
+                : L("Set by hand. Whoever runs a DNS server decides which website a name leads to. Make sure you recognize it."),
             status: manual.isEmpty || unknown.isEmpty ? .pass : .info, pane: .network, items: items
+        )
+    }
+
+    /// Open and WEP networks let others on them read unencrypted traffic.
+    /// macOS hides network names from apps without Location access, so Vigil counts them instead of naming them.
+    static func wifi() -> Check {
+        guard let interface = CWWiFiClient.shared().interface(), interface.powerOn() else {
+            return Check(id: "wifi", title: "Wi-Fi", detail: L("Wi-Fi is off."), status: .pass, pane: .wifi)
+        }
+        let weak: Set<CWSecurity> = [.none, .WEP, .dynamicWEP]
+        let current = interface.security()
+        let connected = interface.interfaceMode() != .none && current != .unknown
+        let saved = (interface.configuration()?.networkProfiles.array as? [CWNetworkProfile]) ?? []
+        let open = saved.filter { weak.contains($0.security) }.count
+        let detail = if connected && weak.contains(current) {
+            L("The network you're on has no password or uses outdated WEP. Others on it can see what isn't encrypted.")
+        } else if open > 0 {
+            L(count: open, "1 saved network has no password or uses outdated WEP. Your Mac can join it again on its own; anyone can create one with the same name.",
+              "%d saved networks have no password or use outdated WEP. Your Mac can join them again on its own; anyone can create one with the same name.")
+        } else {
+            L("Your saved networks use a password and modern encryption.")
+        }
+        return Check(
+            id: "wifi", title: "Wi-Fi", detail: detail,
+            status: connected && weak.contains(current) ? .warn : open > 0 ? .info : .pass, pane: .wifi
         )
     }
 
@@ -214,9 +319,9 @@ enum Leaks {
         let revealed = words.contains { word in names.contains { fold($0).contains(fold(word)) } }
         let name = names.first ?? "Mac"
         return Check(
-            title: "Computer Name",
-            detail: revealed ? "“\(name)” includes your name. Everyone on the same Wi-Fi network can see it."
-                             : "“\(name)” doesn't include your name.",
+            id: "computer-name", title: L("Computer Name"),
+            detail: revealed ? L("“%@” includes your name. Everyone on the same Wi-Fi network can see it.", name)
+                             : L("“%@” doesn't include your name.", name),
             status: revealed ? .warn : .pass, pane: .about
         )
     }
@@ -226,27 +331,90 @@ enum Leaks {
     static func backups() -> Check {
         let destinations = System.preferences("/Library/Preferences/com.apple.TimeMachine.plist")["Destinations"] as? [[String: Any]] ?? []
         guard !destinations.isEmpty else {
-            return Check(title: "Time Machine Backups", detail: "Time Machine isn't set up.", status: .info, pane: .timeMachine)
+            return Check(id: "backups", title: L("Time Machine Backups"), detail: L("Time Machine isn't set up."), status: .info, pane: .timeMachine)
         }
         let states = destinations.map { $0["LastKnownEncryptionState"] as? String }
         let unencrypted = states.filter { $0 == "NotEncrypted" }.count
         let unknown = states.filter { $0 != "Encrypted" && $0 != "NotEncrypted" }.count
         return Check(
-            title: "Time Machine Backups",
-            detail: unencrypted > 0 ? "\(unencrypted) backup \(unencrypted == 1 ? "disk isn't" : "disks aren't") encrypted. Anyone holding the disk can read a copy of all your files."
-                : unknown > 0 ? "Couldn't tell whether every backup is encrypted."
-                : "Your backups are encrypted.",
+            id: "backups", title: L("Time Machine Backups"),
+            detail: unencrypted > 0 ? L(count: unencrypted, "1 backup disk isn't encrypted. Anyone holding it can read a copy of all your files.",
+                                        "%d backup disks aren't encrypted. Anyone holding them can read a copy of all your files.")
+                : unknown > 0 ? L("Couldn't tell whether every backup is encrypted.")
+                : L("Your backups are encrypted."),
             status: unencrypted > 0 ? .warn : unknown > 0 ? .info : .pass, pane: .timeMachine
         )
     }
 
-    // MARK: Helpers
+    // MARK: Browser extensions
 
-    static func list(_ words: [String]) -> String {
-        let articled = words.map { word in
-            let vowel = word.first.map { "aeiouAEIOU".contains($0) } ?? false
-            return (vowel ? "an " : "a ") + word
+    /// Chromium-based browsers and where they keep profiles, relative to ~/Library/Application Support.
+    static let chromiumBrowsers = [
+        ("Chrome", "Google/Chrome"), ("Brave", "BraveSoftware/Brave-Browser"), ("Edge", "Microsoft Edge"),
+        ("Arc", "Arc/User Data"), ("Vivaldi", "Vivaldi"), ("Opera", "com.operasoftware.Opera"), ("Chromium", "Chromium"),
+    ]
+
+    static let allSites: Set<String> = ["<all_urls>", "*://*/*", "http://*/*", "https://*/*"]
+
+    /// Extensions that can read and change every website you visit, including your bank and your email.
+    /// Safari extensions are apps and are covered by Safari's own settings.
+    static func browserExtensions() -> Check {
+        var items: [Item] = []
+        let support = home + "/Library/Application Support"
+        for (browser, folder) in chromiumBrowsers {
+            let root = "\(support)/\(folder)"
+            let profiles = ((try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []).map { "\(root)/\($0)" } + [root]
+            for profile in profiles {
+                let extensions = profile + "/Extensions"
+                for id in (try? FileManager.default.contentsOfDirectory(atPath: extensions)) ?? [] {
+                    let versions = ((try? FileManager.default.contentsOfDirectory(atPath: "\(extensions)/\(id)")) ?? []).sorted()
+                    guard let version = versions.last else { continue }
+                    let dir = "\(extensions)/\(id)/\(version)"
+                    guard let data = FileManager.default.contents(atPath: dir + "/manifest.json"),
+                          let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          readsAllSites(manifest) else { continue }
+                    items.append(Item(name: extensionName(manifest, in: dir) ?? id, detail: browser, path: nil))
+                }
+            }
         }
-        return articled.count <= 1 ? articled.joined() : articled.dropLast().joined(separator: ", ") + " and " + articled.last!
+        let firefox = support + "/Firefox/Profiles"
+        for profile in (try? FileManager.default.contentsOfDirectory(atPath: firefox)) ?? [] {
+            guard let data = FileManager.default.contents(atPath: "\(firefox)/\(profile)/extensions.json"),
+                  let addons = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["addons"] as? [[String: Any]] else { continue }
+            for addon in addons where addon["type"] as? String == "extension" && addon["location"] as? String == "app-profile" && addon["active"] as? Bool == true {
+                let origins = (addon["userPermissions"] as? [String: Any])?["origins"] as? [String] ?? []
+                guard origins.contains(where: allSites.contains) else { continue }
+                let name = (addon["defaultLocale"] as? [String: Any])?["name"] as? String ?? addon["id"] as? String ?? "?"
+                items.append(Item(name: name, detail: "Firefox"))
+            }
+        }
+        // The same extension in several profiles is shown once per browser.
+        var seen = Set<String>()
+        items = items.filter { seen.insert($0.name + $0.detail).inserted }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return Check(
+            id: "browser-extensions", title: L("Browser Extensions"),
+            detail: items.isEmpty ? L("No extension can read every website you visit.")
+                : L(count: items.count, "1 extension can read and change every website you visit, including your bank and email. Remove it if you don't use it.",
+                    "%d extensions can read and change every website you visit, including your bank and email. Remove the ones you don't use."),
+            status: items.isEmpty ? .pass : .info, items: items
+        )
+    }
+
+    static func readsAllSites(_ manifest: [String: Any]) -> Bool {
+        let permissions = (manifest["permissions"] as? [Any] ?? []) + (manifest["host_permissions"] as? [Any] ?? [])
+        let scripts = (manifest["content_scripts"] as? [[String: Any]] ?? []).flatMap { $0["matches"] as? [String] ?? [] }
+        return (permissions.compactMap { $0 as? String } + scripts).contains(where: allSites.contains)
+    }
+
+    /// The extension's name, looked up in its own translations when the manifest only has a placeholder like `__MSG_appName__`.
+    static func extensionName(_ manifest: [String: Any], in dir: String) -> String? {
+        guard let name = manifest["name"] as? String else { return nil }
+        guard name.hasPrefix("__MSG_"), name.hasSuffix("__") else { return name }
+        let key = name.dropFirst(6).dropLast(2).lowercased()
+        let locale = manifest["default_locale"] as? String ?? "en"
+        guard let data = FileManager.default.contents(atPath: "\(dir)/_locales/\(locale)/messages.json"),
+              let messages = try? JSONSerialization.jsonObject(with: data) as? [String: [String: Any]] else { return nil }
+        return messages.first { $0.key.lowercased() == key }?.value["message"] as? String
     }
 }

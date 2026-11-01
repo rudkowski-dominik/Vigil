@@ -15,15 +15,15 @@ struct Item: Identifiable {
     var id: String { (path ?? name) + detail }
 }
 
-/// Identified by title, so expanded rows stay expanded when Vigil checks again.
 struct Check: Identifiable {
+    /// Stable in every language, so expanded rows stay expanded when Vigil checks again,
+    /// and marks and history survive a change of language.
+    let id: String
     let title: String
     let detail: String
     let status: Status
     var pane: SettingsPane?
     var items: [Item] = []
-
-    var id: String { title }
 }
 
 struct CheckGroup: Identifiable {
@@ -47,6 +47,8 @@ enum SettingsPane: String {
     case network = "com.apple.Network-Settings.extension"
     case about = "com.apple.SystemProfiler.AboutExtension"
     case timeMachine = "com.apple.Time-Machine-Settings.extension"
+    case wifi = "com.apple.wifi-settings-extension"
+    case appleAccount = "com.apple.systempreferences.AppleIDSettings"
 
     func open() {
         if let url = URL(string: "x-apple.systempreferences:\(rawValue)") {

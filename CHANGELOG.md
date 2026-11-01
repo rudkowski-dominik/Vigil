@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2
+
+- **New checks**
+  - Browser Extensions: extensions in Chrome, Brave, Edge, Arc, Vivaldi, Opera and Firefox that can read and change every website.
+  - .env Files: `.env` files with keys or passwords in your project folders, and whether Git ignores them.
+  - Wi-Fi: open or WEP networks, the one you're on and the ones your Mac remembers.
+  - Waiting Updates: macOS updates that Software Update found but that aren't installed yet.
+  - Find My Mac.
+- **Mark as Intended**: a warning you chose on purpose stops counting, and comes back if what Vigil finds changes.
+- **History**: a chart of warnings over time, with what was fixed and what's new.
+- **Check in the background**: Vigil can stay in the menu bar, check every hour and notify you about new warnings.
+- **Languages**: Polish, German, Russian and Spanish, besides English.
+
 ## 1.1
 
 - **What Could Leak**: a new group of checks for data and traffic that could slip out of your Mac.

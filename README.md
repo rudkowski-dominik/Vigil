@@ -15,7 +15,9 @@ It is open source so you can see exactly what it reads. It never writes, never a
 | | System Integrity Protection | SIP is enabled |
 | | Gatekeeper | App assessments are enabled |
 | | Security Updates | Automatic checks, security responses and system data files are not turned off |
+| | Waiting Updates | No macOS update found by Software Update waits to be installed |
 | | XProtect | Apple's malware definitions were updated in the last 60 days |
+| | Find My Mac | On, so a lost Mac can be located and locked |
 | Sign-In | Screen Lock | A password is required within 5 minutes of sleep or the screen saver |
 | | Automatic Login | Off |
 | | Guest User | Off |
@@ -23,11 +25,14 @@ It is open source so you can see exactly what it reads. It never writes, never a
 | | AirDrop | Not visible to everyone |
 | | Apps Accepting Connections | Lists apps that listen on a network address, with who signed them |
 | Who Has Access | Full Disk Access, Screen Recording, Accessibility, Input Monitoring, Camera, Microphone | Lists the apps you allowed |
+| | Browser Extensions | Lists extensions in Chrome, Brave, Edge, Arc, Vivaldi, Opera and Firefox that can read every website |
 | What Could Leak | SSH Keys | Every private key in `~/.ssh` has a passphrase |
 | | Passwords and Tokens in Plain Text | No tokens, API keys or passwords in your shell history or common config files |
+| | .env Files | `.env` files with keys in your project folders are ignored by Git |
 | | Trusted Certificates | No root certificates were added besides Apple's |
 | | Proxy | No web or SOCKS proxy is set |
 | | DNS Servers | DNS comes from the network or a well-known public service |
+| | Wi-Fi | You're not on an open or WEP network; lists how many saved networks are |
 | | Computer Name | The name other devices see doesn't include yours |
 | | Time Machine Backups | Every backup disk is encrypted |
 | Runs Automatically | Launch Agents and Daemons | Every background program is signed by an identified developer |
@@ -35,6 +40,15 @@ It is open source so you can see exactly what it reads. It never writes, never a
 | | Device Management | Shows whether an organization manages the Mac |
 
 Items marked with ⓘ have no single right answer. Vigil shows them so you can decide, and they don't count toward the score.
+
+## More
+
+- **Mark as Intended.** Click a warning's icon, or right-click the row, if you set it up on purpose, for example Screen Sharing you use.
+  It stops counting as a warning. If what Vigil finds there changes, such as a new background program, the warning comes back.
+- **History.** Each result is saved in `~/Library/Application Support/Vigil/history.json`, and the window shows a chart of warnings over time and what was fixed or appeared.
+- **Check in the background.** In Settings (⌘,), Vigil can stay in the menu bar, open when you log in, check every hour and send a notification when something new needs attention.
+  Turning it on adds Vigil to your login items; turning it off removes it. That's the only setting Vigil ever changes, and only for itself.
+- **Languages.** English, Polish, German, Russian and Spanish. Vigil follows your system language, or pick one in Settings.
 
 ## Requirements
 
@@ -62,6 +76,8 @@ Every check uses a public macOS command or reads a file. Nothing runs as root. Y
 | System Integrity Protection | `csrutil status` |
 | Gatekeeper | `spctl --status` |
 | Security Updates | `/Library/Preferences/com.apple.SoftwareUpdate.plist` |
+| Waiting Updates | `RecommendedUpdates` in `/Library/Preferences/com.apple.SoftwareUpdate.plist`, from Software Update's last check. Vigil doesn't go online |
+| Find My Mac | `FMMEnabled` in `/Library/Preferences/com.apple.FindMyMac.plist` |
 | XProtect | Version and date of `/Library/Apple/System/Library/CoreServices/XProtect.bundle` |
 | Screen Lock | `sysadminctl -screenLock status` |
 | Automatic Login, Guest User | `/Library/Preferences/com.apple.loginwindow.plist` |
@@ -76,6 +92,9 @@ Every check uses a public macOS command or reads a file. Nothing runs as root. Y
 | DNS Servers | DNS servers set by hand on the primary network service (`scutil --dns`) |
 | Computer Name | Computer name and local host name compared with your account name (`scutil --get ComputerName`) |
 | Time Machine Backups | `LastKnownEncryptionState` in `/Library/Preferences/com.apple.TimeMachine.plist` |
+| Browser Extensions | `manifest.json` of each extension in the browser profiles in `~/Library/Application Support`; Firefox's `extensions.json` |
+| .env Files | `.env` files up to 6 folders deep in your home, except Desktop, Documents, Downloads and media folders, which macOS protects with a permission prompt; `.gitignore` files next to and above them |
+| Wi-Fi | CoreWLAN: security of the current network and of saved networks. Names stay hidden, because macOS shows them only to apps with Location access |
 | Launch Agents and Daemons | Property lists in `~/Library/LaunchAgents`, `/Library/LaunchAgents` and `/Library/LaunchDaemons` |
 | System Extensions | `systemextensionsctl list` |
 | Device Management | `profiles status -type enrollment` |

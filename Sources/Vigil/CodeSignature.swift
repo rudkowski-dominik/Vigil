@@ -16,10 +16,10 @@ enum Signer: Equatable {
         switch self {
         case .apple: "Apple"
         case .developer(let name): name
-        case .adHoc: "Not signed by a developer"
-        case .unsigned: "Unsigned"
-        case .invalid: "Signature is broken"
-        case .missing: "Program is missing"
+        case .adHoc: L("Not signed by a developer")
+        case .unsigned: L("Unsigned")
+        case .invalid: L("Signature is broken")
+        case .missing: L("Program is missing")
         }
     }
 
@@ -51,7 +51,7 @@ enum CodeSignature {
         SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info)
         let dict = info as? [String: Any] ?? [:]
         guard let certificate = (dict[kSecCodeInfoCertificates as String] as? [SecCertificate])?.first else { return .adHoc }
-        return .developer(developerName(certificate) ?? dict[kSecCodeInfoTeamIdentifier as String] as? String ?? "Unknown developer")
+        return .developer(developerName(certificate) ?? dict[kSecCodeInfoTeamIdentifier as String] as? String ?? L("Unknown developer"))
     }
 
     private static func satisfies(_ code: SecStaticCode, _ requirement: String) -> Bool {

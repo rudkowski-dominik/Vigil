@@ -4,13 +4,20 @@ import SQLite3
 /// Reads which apps you allowed to use the camera, microphone, screen and other protected resources.
 /// macOS keeps these decisions in two TCC databases that only apps with Full Disk Access can read.
 enum Privacy {
-    static let services: [(key: String, title: String, noun: String)] = [
-        ("kTCCServiceSystemPolicyAllFiles", "Full Disk Access", "can read all your files"),
-        ("kTCCServiceScreenCapture", "Screen Recording", "can record your screen"),
-        ("kTCCServiceAccessibility", "Accessibility", "can control your Mac"),
-        ("kTCCServiceListenEvent", "Input Monitoring", "can see what you type"),
-        ("kTCCServiceCamera", "Camera", "can use your camera"),
-        ("kTCCServiceMicrophone", "Microphone", "can use your microphone"),
+    /// Each service with its texts: none allowed, one app, several apps. Texts are English and translated when shown.
+    static let services: [(key: String, id: String, title: String, none: String, one: String, many: String)] = [
+        ("kTCCServiceSystemPolicyAllFiles", "full-disk-access", "Full Disk Access", "No apps can read all your files.",
+         "1 app can read all your files. Remove any you don't use.", "%d apps can read all your files. Remove any you don't use."),
+        ("kTCCServiceScreenCapture", "screen-recording", "Screen Recording", "No apps can record your screen.",
+         "1 app can record your screen. Remove any you don't use.", "%d apps can record your screen. Remove any you don't use."),
+        ("kTCCServiceAccessibility", "accessibility", "Accessibility", "No apps can control your Mac.",
+         "1 app can control your Mac. Remove any you don't use.", "%d apps can control your Mac. Remove any you don't use."),
+        ("kTCCServiceListenEvent", "input-monitoring", "Input Monitoring", "No apps can see what you type.",
+         "1 app can see what you type. Remove any you don't use.", "%d apps can see what you type. Remove any you don't use."),
+        ("kTCCServiceCamera", "camera", "Camera", "No apps can use your camera.",
+         "1 app can use your camera. Remove any you don't use.", "%d apps can use your camera. Remove any you don't use."),
+        ("kTCCServiceMicrophone", "microphone", "Microphone", "No apps can use your microphone.",
+         "1 app can use your microphone. Remove any you don't use.", "%d apps can use your microphone. Remove any you don't use."),
     ]
 
     static let databases = [
@@ -21,8 +28,8 @@ enum Privacy {
     static func checks() -> [Check] {
         guard let grants = readGrants() else {
             return [Check(
-                title: "App Permissions",
-                detail: "To see which apps can use your camera, microphone and screen, give Vigil Full Disk Access. It only reads.",
+                id: "app-permissions", title: L("App Permissions"),
+                detail: L("To see which apps can use your camera, microphone and screen, give Vigil Full Disk Access. It only reads."),
                 status: .info, pane: .fullDiskAccess
             )]
         }
@@ -31,9 +38,8 @@ enum Privacy {
                 .map(item(for:))
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             return Check(
-                title: service.title,
-                detail: items.isEmpty ? "No apps \(service.noun)."
-                    : "\(items.count) \(items.count == 1 ? "app" : "apps") \(service.noun). Remove any you don't use.",
+                id: service.id, title: L(service.title),
+                detail: items.isEmpty ? L(service.none) : L(count: items.count, service.one, service.many),
                 status: items.isEmpty ? .pass : .info, pane: .privacy, items: items
             )
         }
@@ -69,12 +75,12 @@ enum Privacy {
         if client.hasPrefix("/") {
             let exists = FileManager.default.fileExists(atPath: client)
             return Item(name: (client as NSString).lastPathComponent,
-                        detail: exists ? client : "\(client) · no longer installed", path: exists ? client : nil)
+                        detail: exists ? client : L("%@ · no longer installed", client), path: exists ? client : nil)
         }
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: client) {
             return Item(name: FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: ""),
                         detail: client, path: url.path)
         }
-        return Item(name: client, detail: "App no longer installed")
+        return Item(name: client, detail: L("App no longer installed"))
     }
 }
