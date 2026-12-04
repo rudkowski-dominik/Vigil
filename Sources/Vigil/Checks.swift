@@ -217,12 +217,16 @@ enum Checks {
             let name = appName(forExecutable: path) ?? (path.hasPrefix("/") ? (path as NSString).lastPathComponent : entry.command)
             byPath[path, default: (name, [])].ports.formUnion(entry.ports)
         }
-        let items = byPath.map { path, entry in
+        var items: [Item] = []
+        for (path, entry) in byPath {
             let signer = CodeSignature.signer(of: path)
-            let portList = entry.ports.sorted { (Int($0) ?? 0) < (Int($1) ?? 0) }.joined(separator: ", ")
-            return Item(name: entry.name, detail: L("%@ · port %@", signer.description, portList), path: bundlePath(forExecutable: path) ?? path,
-                        status: signer == .apple ? .pass : .info)
-        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            let sortedPorts: [String] = entry.ports.sorted { (a: String, b: String) -> Bool in (Int(a) ?? 0) < (Int(b) ?? 0) }
+            let portList: String = sortedPorts.joined(separator: ", ")
+            let status: Status = signer == .apple ? .pass : .info
+            let detail: String = L("%@ · port %@", signer.description, portList)
+            items.append(Item(name: entry.name, detail: detail, path: bundlePath(forExecutable: path) ?? path, status: status))
+        }
+        items.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
 
         let others = items.filter { $0.status != .pass }
         return Check(
