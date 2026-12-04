@@ -30,6 +30,7 @@ enum Fixes {
         "wifi": "Disconnect from the open network, or use a VPN on it. In Wi-Fi settings, forget open networks you don't need so your Mac doesn't join them on its own.",
         "computer-name": "Open General › About and change the name to something without your name, for example Mac mini. Then also change Local hostname in General › Sharing.",
         "backups": "Open General › Time Machine, remove the backup disk, add it again and select Encrypt Backup. The disk is encrypted once the next backup finishes.",
+        "leftover-permissions": "Open Privacy & Security, open each section named on the list, select the app and click –. If the app isn't listed there, run tccutil reset All followed by its identifier in Terminal.",
         "launch-items": "Right-click a program you don't recognize, choose Show in Finder and look it up before deleting anything. To stop one, turn it off in General › Login Items & Extensions.",
     ]
 

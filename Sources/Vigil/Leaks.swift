@@ -86,6 +86,15 @@ enum Leaks {
         ("/.pypirc", "PyPI password", try! Regex(#"password\s*[=:]"#)),
         ("/.docker/config.json", "Docker password", try! Regex(#""auth"\s*:\s*"[^"]+""#)),
         ("/.config/gh/hosts.yml", "GitHub token", try! Regex(#"oauth_token\s*:"#)),
+        ("/.kube/config", "Kubernetes token", try! Regex(#"\b(token|password)\s*:\s*\S"#)),
+        ("/.pgpass", "PostgreSQL password", try! Regex(#"(?m)^[^#:\n]+:[^:\n]+:[^:\n]+:[^:\n]+:\S"#)),
+        ("/.terraform.d/credentials.tfrc.json", "Terraform token", try! Regex(#""token"\s*:\s*"[^"]+""#)),
+        ("/.config/gcloud/application_default_credentials.json", "Google Cloud key", try! Regex(#""(refresh_token|private_key)"\s*:"#)),
+        ("/.cargo/credentials.toml", "Cargo token", try! Regex(#"\btoken\s*=\s*"[^"]+""#)),
+        ("/.composer/auth.json", "Composer token", try! Regex(#""(password|github-oauth|bearer|gitlab-token)"\s*:"#)),
+        ("/.m2/settings.xml", "Maven password", try! Regex(#"<password>[^<$]"#)),
+        ("/.s3cfg", "AWS secret key", try! Regex(#"secret_key\s*=\s*\S"#)),
+        ("/.config/rclone/rclone.conf", "rclone password", try! Regex(#"(?m)^\s*(pass|token|secret_access_key|client_secret)\s*=\s*\S"#)),
     ]
 
     /// Kinds of secret found in a text, translated, and how many lines hold one.

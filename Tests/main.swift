@@ -137,7 +137,7 @@ let placeholders = try! Regex(#"%[@d]"#)
 func placeholderCount(_ text: String) -> Int { text.matches(of: placeholders).count }
 
 for key in keysInCode.sorted() {
-    let entry = Translations.text[key] ?? Translations.text13[key]
+    let entry = Translations.text[key] ?? Translations.text13[key] ?? Translations.text14[key]
     for language in Language.allCases where language != .en {
         guard let text = entry?[language] else {
             expect(false, "\(language.rawValue) translation missing: \(key)")
@@ -147,7 +147,7 @@ for key in keysInCode.sorted() {
     }
 }
 for key in pluralKeys.sorted() {
-    let entry = Translations.plurals[key] ?? Translations.plurals13[key]
+    let entry = Translations.plurals[key] ?? Translations.plurals13[key] ?? Translations.plurals14[key]
     for language in Language.allCases where language != .en {
         let forms = entry?[language] ?? []
         let expected = language == .pl || language == .ru ? 3 : 2
@@ -161,6 +161,38 @@ let ids = Set(code.matches(of: try! Regex(#"id: "([a-z-]+)""#)).map { String($0.
     .union(Privacy.services.map(\.id))
     .union(["ssh", "screen-sharing", "file-sharing", "remote-apple-events"])
 for id in Fixes.steps.keys.sorted() { expect(ids.contains(id), "How to fix for an unknown check: \(id)") }
+
+
+// MARK: 1.4
+
+let dates = DateFormatter(); dates.dateFormat = "yyyy-MM-dd"
+for (day, season) in [("2026-11-30", false), ("2026-12-01", true), ("2026-12-24", true), ("2027-01-10", true), ("2027-01-11", false), ("2027-07-01", false)] {
+    expect(Holiday.isSeason(dates.date(from: day)!) == season, "holiday season on \(day)")
+}
+expect(!Holiday.active(false, on: dates.date(from: "2026-12-24")!), "the holiday look is off unless chosen")
+expect(!Holiday.active(true, on: dates.date(from: "2027-01-12")!), "the holiday look ends by itself")
+
+let difference = Change.between(["firewall", "ssh"], ["ssh", "launch-items", "wifi"], changed: ["ssh"])
+expect(difference.new == ["launch-items", "ssh", "wifi"] && difference.fixed == ["firewall"], "what changed since the last check")
+expect(Change.between(["a"], ["a"]).isEmpty, "nothing changed")
+
+let camera = Check(id: "camera", title: "Camera", detail: "", status: .info,
+                   items: [Item(name: "Zoom", detail: "", path: "/Applications/zoom.us.app"), Item(name: "com.old.app", detail: "")])
+let microphone = Check(id: "microphone", title: "Microphone", detail: "", status: .info, items: [Item(name: "com.old.app", detail: "")])
+let leftover = Privacy.leftoverPermissions([camera, microphone])
+expect(leftover?.status == .warn && leftover?.items.count == 1 && leftover?.items.first?.detail == "Camera, Microphone", "permissions of removed apps")
+expect(Privacy.leftoverPermissions([Check(id: "app-permissions", title: "", detail: "", status: .info)]) == nil, "no leftovers without Full Disk Access")
+
+func credentialKind(_ file: String, _ text: String) -> Bool {
+    Leaks.credentialFiles.first { $0.path == file }.map { text.firstMatch(of: $0.regex) != nil } ?? false
+}
+expect(credentialKind("/.kube/config", "users:\n- name: me\n  user:\n    token: abc123"), "kube token")
+expect(!credentialKind("/.kube/config", "users:\n- name: me\n  user:\n    exec:\n      command: aws"), "kube with exec plugin")
+expect(credentialKind("/.pgpass", "localhost:5432:db:me:secret"), "pgpass")
+expect(!credentialKind("/.pgpass", "# host:port:db:user:password"), "pgpass comment")
+expect(credentialKind("/.m2/settings.xml", "<password>hunter2</password>"), "maven")
+expect(!credentialKind("/.m2/settings.xml", "<password>${env.PASS}</password>"), "maven variable")
+expect(credentialKind("/.config/rclone/rclone.conf", "[drive]\ntoken = {\"access_token\":\"x\"}"), "rclone")
 
 print(failures == 0 ? "All \(count) tests passed." : "\(failures) of \(count) tests failed.")
 exit(failures == 0 ? 0 : 1)

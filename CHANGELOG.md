@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4
+
+- **Since the last check**: under the result, how many warnings are new and how many you fixed.
+- **Export PDF**: the report as an A4 PDF, ready to send. Also `Vigil --pdf FILE` from Terminal.
+- **Menu bar shield**: an optional shield in the menu bar, green when all is well and orange when something needs attention. It works without checking in the background too.
+- **Smarter notifications**: a warning you already had brings a notification again when it finds something new, such as another background program or extension.
+- **Permissions of Removed Apps**: a new check for apps you deleted that still hold camera, microphone, screen or other permissions.
+- **More config files**: Passwords and Tokens in Plain Text now also reads Kubernetes, PostgreSQL, Terraform, Google Cloud, Cargo, Composer, Maven, s3cmd and rclone config.
+- **Holiday look** 🎄: snow, a Santa hat and holiday colors, to turn on in Settings. Offered from December 1 to January 10 and gone by itself after that.
+
 ## 1.3
 
 - **How to fix**: every warning has step-by-step help, in all five languages.

@@ -28,6 +28,7 @@ It is open source so you can see exactly what it reads. It never writes, never a
 | | AirDrop | Not visible to everyone |
 | | Apps Accepting Connections | Lists apps that listen on a network address, with who signed them |
 | Who Has Access | Full Disk Access, Screen Recording, Accessibility, Input Monitoring, Camera, Microphone | Lists the apps you allowed |
+| | Permissions of Removed Apps | No app you removed still holds a permission |
 | | Browser Extensions | Lists extensions in Safari, Chrome, Brave, Edge, Arc, Vivaldi, Opera and Firefox that can read every website |
 | What Could Leak | SSH Keys | Every private key in `~/.ssh` has a passphrase |
 | | Passwords and Tokens in Plain Text | No tokens, API keys or passwords in your shell history or common config files |
@@ -53,6 +54,12 @@ Items marked with ⓘ have no single right answer. Vigil shows them so you can d
 - **History.** Each result is saved in `~/Library/Application Support/Vigil/history.json`, and the window shows a chart of warnings over time and what was fixed or appeared.
 - **Check in the background.** In Settings (⌘,), Vigil can stay in the menu bar, open when you log in, check every hour and send a notification when something new needs attention.
   Turning it on adds Vigil to your login items; turning it off removes it. That's the only setting Vigil ever changes, and only for itself.
+- **Since the last check.** Under the result, Vigil shows how many warnings are new and how many you fixed since the check before.
+- **Export PDF.** Save the report as a PDF to send to your IT team or a client. `Vigil --pdf FILE` does the same from Terminal.
+- **Menu bar shield.** In Settings, Vigil can show a shield in the menu bar: green when all is well, orange when something needs attention.
+- **Smarter notifications.** When checking in the background, Vigil also tells you when a warning you already had finds something new, such as another background program.
+- **Holiday look.** From December 1 to January 10, Settings offers snow, a Santa hat and holiday colors. The option goes away by itself after January 10.
+
 - **Languages.** English, Polish, German, Russian and Spanish. Vigil follows your system language, or pick one in Settings.
 
 ## Requirements
@@ -91,7 +98,7 @@ Every check uses a public macOS command or reads a file. Nothing runs as root. Y
 | Apps Accepting Connections | `lsof -iTCP -sTCP:LISTEN`, without loopback addresses |
 | Who Has Access | The TCC databases in `/Library/Application Support/com.apple.TCC/` and `~/Library/Application Support/com.apple.TCC/`, opened read-only |
 | SSH Keys | Private key headers in `~/.ssh`; for OpenSSH keys, the cipher name inside the key |
-| Passwords and Tokens in Plain Text | `~/.zsh_history`, `~/.bash_history`, `~/.zsh_sessions`, and credential lines in `~/.aws/credentials`, `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.yarnrc.yml`, `~/.pypirc`, `~/.docker/config.json`, `~/.config/gh/hosts.yml` |
+| Passwords and Tokens in Plain Text | `~/.zsh_history`, `~/.bash_history`, `~/.zsh_sessions`, and credential lines in `~/.aws/credentials`, `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.yarnrc.yml`, `~/.pypirc`, `~/.docker/config.json`, `~/.config/gh/hosts.yml`, `~/.kube/config`, `~/.pgpass`, `~/.terraform.d/credentials.tfrc.json`, gcloud application default credentials, `~/.cargo/credentials.toml`, `~/.composer/auth.json`, `~/.m2/settings.xml`, `~/.s3cfg`, `~/.config/rclone/rclone.conf` |
 | Trusted Certificates | `SecTrustSettingsCopyCertificates` for the user and admin domains (`security dump-trust-settings`) |
 | Proxy | `SCDynamicStoreCopyProxies` (`scutil --proxy`) |
 | DNS Servers | DNS servers set by hand on the primary network service (`scutil --dns`) |

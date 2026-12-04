@@ -8,12 +8,18 @@ import UserNotifications
 struct VigilApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @AppStorage(Background.key) private var background = false
+    @AppStorage(MenuBar.key) private var menuBar = false
     @StateObject private var scan = Scan.shared
 
     init() {
         // `Vigil --report` prints the report to the terminal instead of opening a window.
         if CommandLine.arguments.contains("--report") {
             print(Report.markdown(Checks.all(), date: .now))
+            exit(0)
+        }
+        // `Vigil --pdf FILE` saves the report as a PDF.
+        if let index = CommandLine.arguments.firstIndex(of: "--pdf"), index + 1 < CommandLine.arguments.count {
+            try? Report.pdf(Checks.all(), date: .now).write(to: URL(fileURLWithPath: CommandLine.arguments[index + 1]))
             exit(0)
         }
     }
@@ -29,10 +35,10 @@ struct VigilApp: App {
             SettingsView()
         }
 
-        MenuBarExtra(isInserted: $background) {
+        MenuBarExtra(isInserted: Binding(get: { background || menuBar }, set: { _ in })) {
             MenuContent()
         } label: {
-            Image(systemName: scan.warnings == 0 ? "eye" : "eye.trianglebadge.exclamationmark")
+            Image(nsImage: MenuBar.icon(warnings: scan.warnings, checked: !scan.groups.isEmpty))
         }
     }
 }
@@ -42,12 +48,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Background.start()
         // Closing the window leaves Vigil in the menu bar when it checks in the background; the Dock icon goes with the window.
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
-            guard (note.object as? NSWindow)?.identifier?.rawValue.contains("main") == true, Background.enabled else { return }
+            guard (note.object as? NSWindow)?.identifier?.rawValue.contains("main") == true, Background.enabled || MenuBar.enabled else { return }
             NSApp.setActivationPolicy(.accessory)
         }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !Background.enabled }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !(Background.enabled || MenuBar.enabled) }
 }
 
 @MainActor
@@ -59,6 +65,8 @@ final class Scan: ObservableObject {
     @Published var date: Date?
     @Published var marks = Intended.marks
     @Published var history = History.load()
+    /// What changed since the check before, shown under the result.
+    @Published var change: Change?
 
     var checks: [Check] { groups.flatMap(\.checks) }
     var warnings: Int { checks.filter(needsAttention).count }
@@ -89,7 +97,11 @@ final class Scan: ObservableObject {
     func run() {
         guard !running else { return }
         running = true
-        let before = date == nil ? nil : Set(checks.filter(needsAttention).map(\.id))
+        // Warnings before this check, with what each one found. The first check compares with the last saved result.
+        let before: [String: String]? = date == nil
+            ? history.last.map { Dictionary(uniqueKeysWithValues: $0.warnings.map { ($0, "") }) }
+            : Dictionary(uniqueKeysWithValues: checks.filter(needsAttention).map { ($0.id, Intended.fingerprint($0)) })
+        let firstCheck = date == nil
         Task {
             // Checking can finish in a blink; keep the spinner up long enough to show that it ran.
             async let minimum: Void = (try? await Task.sleep(for: .milliseconds(700))) ?? ()
@@ -99,8 +111,17 @@ final class Scan: ObservableObject {
             date = .now
             running = false
             recordHistory()
-            if let before {
-                Background.notify(about: checks.filter { needsAttention($0) && !before.contains($0.id) })
+            guard let before else { return }
+            let now = checks.filter(needsAttention)
+            // A warning that was there already but now finds something new, such as another background program, counts as new.
+            var changed = Set<String>()
+            if !firstCheck {
+                for check in now where before[check.id].map({ $0 != Intended.fingerprint(check) }) ?? false { changed.insert(check.id) }
+            }
+            let difference = Change.between(Set(before.keys), Set(now.map(\.id)), changed: changed)
+            if !difference.isEmpty { change = difference }
+            if !firstCheck {
+                Background.notify(about: now.filter { difference.new.contains($0.id) })
             }
         }
     }
@@ -164,26 +185,13 @@ enum Background {
     }
 }
 
-enum Report {
-    static func markdown(_ groups: [CheckGroup], date: Date) -> String {
-        let when = date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(Language.current.locale))
-        var lines = ["# " + L("Vigil report"), "", "\(Host.current().localizedName ?? "Mac") · \(when)"]
-        for group in groups {
-            lines += ["", "## \(group.title)"]
-            for check in group.checks {
-                let mark = switch check.status { case .pass: "✅"; case .warn: "⚠️"; case .info: "ℹ️" }
-                lines.append("- \(mark) **\(check.title)**: \(check.detail)")
-                for item in check.items { lines.append("  - \(item.name) (\(item.detail))") }
-            }
-        }
-        return lines.joined(separator: "\n")
-    }
-}
-
 struct ContentView: View {
     @ObservedObject private var scan = Scan.shared
     @AppStorage(Language.key) private var language = Language.current.rawValue
+    @AppStorage(Holiday.key) private var holidayEnabled = false
     @State private var copied = false
+
+    private var holiday: Bool { Holiday.active(holidayEnabled) }
 
     var body: some View {
         Form {
@@ -213,6 +221,7 @@ struct ContentView: View {
             }
         }
         .formStyle(.grouped)
+        .tint(holiday ? Holiday.red : .accentColor)
         .frame(minWidth: 480, minHeight: 520)
         .toolbar {
             SettingsLink { Image(systemName: "gearshape") }
@@ -232,6 +241,14 @@ struct ContentView: View {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
                 .frame(width: 84, height: 84)
+                .overlay(alignment: .top) {
+                    if holiday {
+                        SantaHat()
+                            .rotationEffect(.degrees(-18))
+                            .offset(x: -16, y: -30)
+                            .transition(.scale.combined(with: .opacity))
+                    }
+                }
                 .overlay(alignment: .bottomTrailing) {
                     if let badge = headerBadge {
                         Image(systemName: badge)
@@ -242,13 +259,32 @@ struct ContentView: View {
                             .offset(x: 2, y: 2)
                     }
                 }
-                .padding(.top, 6)
+                .padding(.top, holiday ? 30 : 6)
 
             Text(headline)
                 .font(.title2.weight(.semibold))
 
             Text(subtitle)
                 .foregroundStyle(.secondary)
+
+            if let change = scan.change {
+                HStack(spacing: 6) {
+                    Image(systemName: change.new.isEmpty ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
+                        .foregroundStyle(change.new.isEmpty ? .green : .orange)
+                    Text(change.summary)
+                }
+                .font(.callout)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(.quaternary.opacity(0.6), in: Capsule())
+                .help((change.new.map { "⚠️ " + scan.title(ofCheck: $0) } + change.fixed.map { "✅ " + scan.title(ofCheck: $0) }).joined(separator: "\n"))
+            }
+
+            if holiday {
+                Text("🎄 " + L("Happy holidays and a safe New Year!"))
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(Holiday.red)
+            }
 
             HStack(spacing: 10) {
                 Button(action: scan.run) {
@@ -276,12 +312,21 @@ struct ContentView: View {
                         .frame(minWidth: 110)
                 }
                 .disabled(scan.groups.isEmpty)
+
+                Button {
+                    Report.savePDF(scan.groups, date: scan.date ?? .now)
+                } label: {
+                    Label(L("Export PDF…"), systemImage: "doc.richtext")
+                }
+                .disabled(scan.groups.isEmpty)
             }
             .controlSize(.large)
             .padding(.vertical, 6)
         }
         .frame(maxWidth: .infinity)
         .multilineTextAlignment(.center)
+        .background { if holiday { Snowfall() } }
+        .animation(.default, value: holiday)
     }
 
     /// The app icon carries a badge with the result, like a notification badge on a Dock icon.
@@ -545,6 +590,8 @@ struct HistoryView: View {
 struct SettingsView: View {
     @AppStorage(Language.key) private var language = Language.current.rawValue
     @AppStorage(Background.key) private var background = false
+    @AppStorage(MenuBar.key) private var menuBar = false
+    @AppStorage(Holiday.key) private var holiday = false
     @ObservedObject private var scan = Scan.shared
 
     var body: some View {
@@ -557,6 +604,20 @@ struct SettingsView: View {
             } footer: {
                 Text(L("Vigil stays in the menu bar, opens when you log in, checks every hour and tells you when something new needs attention."))
                     .foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle(L("Show in the menu bar"), isOn: $menuBar)
+            } footer: {
+                Text(L("A shield in the menu bar: green when all is well, orange when something needs your attention."))
+                    .foregroundStyle(.secondary)
+            }
+            if Holiday.isSeason() {
+                Section {
+                    Toggle("🎄 " + L("Holiday look"), isOn: $holiday)
+                } footer: {
+                    Text(L("Snow, a Santa hat and holiday colors. Available until January 10."))
+                        .foregroundStyle(.secondary)
+                }
             }
             Section {
                 Button(L("Show All Marked Warnings Again")) { scan.clearMarks() }
@@ -574,7 +635,7 @@ struct SettingsView: View {
     }
 }
 
-/// The menu shown from the eye icon in the menu bar when Vigil checks in the background.
+/// The menu shown from the shield in the menu bar when Vigil checks in the background.
 struct MenuContent: View {
     @ObservedObject private var scan = Scan.shared
     @Environment(\.openWindow) private var openWindow

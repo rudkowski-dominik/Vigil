@@ -33,7 +33,7 @@ enum Privacy {
                 status: .info, pane: .fullDiskAccess
             )]
         }
-        return services.map { service in
+        let checks = services.map { service in
             let items = (grants[service.key] ?? [])
                 .map(item(for:))
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -43,6 +43,7 @@ enum Privacy {
                 status: items.isEmpty ? .pass : .info, pane: .privacy, items: items
             )
         }
+        return checks + [leftoverPermissions(checks)].compactMap { $0 }
     }
 
     /// Allowed clients per service, or nil when the databases can't be read (no Full Disk Access).
