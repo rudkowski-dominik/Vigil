@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3
+
+- **How to fix**: every warning has step-by-step help, in all five languages.
+- **SSH Keys That Can Sign In**: keys in `~/.ssh/authorized_keys`, a warning when Remote Login is on.
+- **Safari extensions**: Browser Extensions now covers Safari too.
+- **Tests and CI**: `./test.sh` checks the detection logic and the translations; GitHub Actions runs it and the build on every push.
+
 ## 1.2
 
 - **New checks**

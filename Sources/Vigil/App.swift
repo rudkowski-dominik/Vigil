@@ -313,6 +313,7 @@ struct CheckRow: View {
     let check: Check
     @ObservedObject private var scan = Scan.shared
     @State private var expanded = false
+    @State private var showingFix = false
 
     var body: some View {
         Group {
@@ -351,6 +352,24 @@ struct CheckRow: View {
                     Label(L("Marked as intended"), systemImage: "hand.thumbsup")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                } else if let steps = Fixes.steps(for: check) {
+                    Button {
+                        withAnimation { showingFix.toggle() }
+                    } label: {
+                        Label(L("How to fix"), systemImage: showingFix ? "chevron.down" : "chevron.right")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.link)
+                    .padding(.top, 2)
+                    if showingFix {
+                        Text(steps)
+                            .font(.callout)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                    }
                 }
             }
             Spacer(minLength: 8)

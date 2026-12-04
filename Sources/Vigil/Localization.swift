@@ -45,7 +45,7 @@ enum Language: String, CaseIterable, Identifiable {
 /// Translates English text. Arguments fill `%@` and `%d` placeholders, as in `String(format:)`.
 func L(_ english: String, _ arguments: CVarArg...) -> String {
     let language = Language.current
-    let format = language == .en ? english : Translations.text[english]?[language] ?? english
+    let format = language == .en ? english : (Translations.text[english] ?? Translations.text13[english])?[language] ?? english
     return arguments.isEmpty ? format : String(format: format, locale: language.locale, arguments: arguments)
 }
 
@@ -53,7 +53,7 @@ func L(_ english: String, _ arguments: CVarArg...) -> String {
 /// `one` is the English singular. The count is the first argument; more can follow.
 func L(count: Int, _ one: String, _ english: String, _ arguments: CVarArg...) -> String {
     let language = Language.current
-    let forms = language == .en ? [one, english] : Translations.plurals[english]?[language] ?? [one, english]
+    let forms = language == .en ? [one, english] : (Translations.plurals[english] ?? Translations.plurals13[english])?[language] ?? [one, english]
     let format = forms[min(language.pluralForm(count), forms.count - 1)]
     return String(format: format, locale: language.locale, arguments: [count] + arguments)
 }

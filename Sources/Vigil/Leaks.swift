@@ -308,6 +308,38 @@ enum Leaks {
         )
     }
 
+    // MARK: SSH access
+
+    /// Keys in ~/.ssh/authorized_keys can sign in to this Mac without a password whenever Remote Login is on.
+    static func authorizedKeys() -> Check {
+        let path = home + "/.ssh/authorized_keys"
+        let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+        let items = parseAuthorizedKeys(text).map { Item(name: $0.comment, detail: $0.type, path: nil) }
+        let remoteLogin = System.isServiceLoaded("com.openssh.sshd")
+        return Check(
+            id: "authorized-keys", title: L("SSH Keys That Can Sign In"),
+            detail: items.isEmpty ? L("No keys can sign in to this Mac over SSH.")
+                : remoteLogin ? L(count: items.count, "1 key can sign in to this Mac over SSH without a password. Make sure you know whose it is.",
+                                  "%d keys can sign in to this Mac over SSH without a password. Make sure you know whose they are.")
+                : L(count: items.count, "1 key could sign in over SSH. Remote Login is off, so it can't right now.",
+                    "%d keys could sign in over SSH. Remote Login is off, so they can't right now."),
+            status: items.isEmpty ? .pass : remoteLogin ? .warn : .info, pane: .sharing, items: items
+        )
+    }
+
+    /// Key type and comment of each line, such as "ssh-ed25519" and "anna@laptop". Options before the type are skipped.
+    static func parseAuthorizedKeys(_ text: String) -> [(type: String, comment: String)] {
+        text.split(separator: "\n").compactMap { line in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { return nil }
+            let fields = trimmed.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+            guard let index = fields.firstIndex(where: { $0.hasPrefix("ssh-") || $0.hasPrefix("ecdsa-") || $0.hasPrefix("sk-") }),
+                  fields.count > index + 1 else { return nil }
+            let comment = fields.dropFirst(index + 2).joined(separator: " ")
+            return (fields[index], comment.isEmpty ? L("Key without a name") : comment)
+        }
+    }
+
     // MARK: Identity
 
     /// Other devices on the same network, such as a café's Wi-Fi, see the computer name.
@@ -388,6 +420,7 @@ enum Leaks {
                 items.append(Item(name: name, detail: "Firefox"))
             }
         }
+        items += safariExtensions(System.run("/usr/bin/pluginkit", ["-mAvvv", "-p", "com.apple.Safari.web-extension"]).output)
         // The same extension in several profiles is shown once per browser.
         var seen = Set<String>()
         items = items.filter { seen.insert($0.name + $0.detail).inserted }
@@ -399,6 +432,36 @@ enum Leaks {
                     "%d extensions can read and change every website you visit, including your bank and email. Remove the ones you don't use."),
             status: items.isEmpty ? .pass : .info, items: items
         )
+    }
+
+    /// Safari web extensions live inside apps. pluginkit lists them; each one's manifest.json says which sites it can read.
+    /// Only extensions you turned on in Safari count (pluginkit marks them with +).
+    static func safariExtensions(_ pluginkit: String) -> [Item] {
+        var items: [Item] = []
+        var enabled = false, path: String?, name: String?
+        func finish() {
+            defer { enabled = false; path = nil; name = nil }
+            guard enabled, let path,
+                  let data = FileManager.default.contents(atPath: path + "/Contents/Resources/manifest.json"),
+                  let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  readsAllSites(manifest) else { return }
+            let resources = path + "/Contents/Resources"
+            items.append(Item(name: extensionName(manifest, in: resources) ?? name ?? (path as NSString).lastPathComponent, detail: "Safari"))
+        }
+        for line in pluginkit.split(separator: "\n") {
+            let text = line.trimmingCharacters(in: .whitespaces)
+            // A header line names the extension and starts with its state: + on, - off, or blank. Detail lines are "Key = value".
+            if !text.isEmpty && !text.contains(" = ") {
+                finish()
+                enabled = line.hasPrefix("+")
+            } else if text.hasPrefix("Path = ") {
+                path = String(text.dropFirst(7))
+            } else if text.hasPrefix("Display Name = ") {
+                name = String(text.dropFirst(15))
+            }
+        }
+        finish()
+        return items
     }
 
     static func readsAllSites(_ manifest: [String: Any]) -> Bool {

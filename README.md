@@ -1,5 +1,7 @@
 # Vigil
 
+[![CI](https://github.com/rudkowski-dominik/Vigil/actions/workflows/ci.yml/badge.svg)](https://github.com/rudkowski-dominik/Vigil/actions/workflows/ci.yml)
+
 **A security checkup for your Mac. One window, about two seconds, and it never changes anything.**
 
 Vigil checks the settings that matter most for keeping a Mac safe. It also shows which apps can use your camera, microphone and screen, and which programs start on their own. For anything that needs attention, a button opens the right place in System Settings.
@@ -22,10 +24,11 @@ It is open source so you can see exactly what it reads. It never writes, never a
 | | Automatic Login | Off |
 | | Guest User | Off |
 | Sharing | Remote Login, Screen Sharing, File Sharing, Remote Apple Events | Off |
+| | SSH Keys That Can Sign In | No keys in `~/.ssh/authorized_keys` while Remote Login is on |
 | | AirDrop | Not visible to everyone |
 | | Apps Accepting Connections | Lists apps that listen on a network address, with who signed them |
 | Who Has Access | Full Disk Access, Screen Recording, Accessibility, Input Monitoring, Camera, Microphone | Lists the apps you allowed |
-| | Browser Extensions | Lists extensions in Chrome, Brave, Edge, Arc, Vivaldi, Opera and Firefox that can read every website |
+| | Browser Extensions | Lists extensions in Safari, Chrome, Brave, Edge, Arc, Vivaldi, Opera and Firefox that can read every website |
 | What Could Leak | SSH Keys | Every private key in `~/.ssh` has a passphrase |
 | | Passwords and Tokens in Plain Text | No tokens, API keys or passwords in your shell history or common config files |
 | | .env Files | `.env` files with keys in your project folders are ignored by Git |
@@ -42,6 +45,8 @@ It is open source so you can see exactly what it reads. It never writes, never a
 Items marked with ⓘ have no single right answer. Vigil shows them so you can decide, and they don't count toward the score.
 
 ## More
+
+- **How to fix.** Every warning has step-by-step help: where to click in System Settings, or the Terminal command for things like an SSH key without a passphrase. Vigil explains; you make the change.
 
 - **Mark as Intended.** Click a warning's icon, or right-click the row, if you set it up on purpose, for example Screen Sharing you use.
   It stops counting as a warning. If what Vigil finds there changes, such as a new background program, the warning comes back.
@@ -92,7 +97,8 @@ Every check uses a public macOS command or reads a file. Nothing runs as root. Y
 | DNS Servers | DNS servers set by hand on the primary network service (`scutil --dns`) |
 | Computer Name | Computer name and local host name compared with your account name (`scutil --get ComputerName`) |
 | Time Machine Backups | `LastKnownEncryptionState` in `/Library/Preferences/com.apple.TimeMachine.plist` |
-| Browser Extensions | `manifest.json` of each extension in the browser profiles in `~/Library/Application Support`; Firefox's `extensions.json` |
+| Browser Extensions | `manifest.json` of each extension in the browser profiles in `~/Library/Application Support`; Firefox's `extensions.json`; for Safari, `pluginkit -mAvvv -p com.apple.Safari.web-extension` and each enabled extension's manifest |
+| SSH Keys That Can Sign In | `~/.ssh/authorized_keys` |
 | .env Files | `.env` files up to 6 folders deep in your home, except Desktop, Documents, Downloads and media folders, which macOS protects with a permission prompt; `.gitignore` files next to and above them |
 | Wi-Fi | CoreWLAN: security of the current network and of saved networks. Names stay hidden, because macOS shows them only to apps with Location access |
 | Launch Agents and Daemons | Property lists in `~/Library/LaunchAgents`, `/Library/LaunchAgents` and `/Library/LaunchDaemons` |
@@ -126,6 +132,14 @@ To print the report in Terminal instead of opening the window:
 
 Produces a universal (Apple Silicon and Intel) `build/Vigil.app` and `build/Vigil.zip`.
 Needs Xcode command line tools. No dependencies.
+
+```sh
+./test.sh
+```
+
+Runs the tests: secret patterns, SSH key and `authorized_keys` parsing, extension manifests, `.gitignore` rules,
+plural forms, and that every text has a translation in each language with the same placeholders.
+GitHub Actions runs them and the build on every push.
 
 ## License
 

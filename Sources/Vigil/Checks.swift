@@ -6,7 +6,7 @@ enum Checks {
         [
             CheckGroup(title: L("Protection"), checks: [fileVault(), firewall(), systemIntegrity(), gatekeeper(), updates(), pendingUpdates(), xProtect(), findMy()]),
             CheckGroup(title: L("Sign-In"), checks: [screenLock(), automaticLogin(), guestAccount()]),
-            CheckGroup(title: L("Sharing"), checks: sharingServices() + [airDrop(), networkListeners()]),
+            CheckGroup(title: L("Sharing"), checks: sharingServices() + [Leaks.authorizedKeys(), airDrop(), networkListeners()]),
             CheckGroup(title: L("Who Has Access"), checks: Privacy.checks() + [Leaks.browserExtensions()]),
             CheckGroup(title: L("What Could Leak"), checks: Leaks.checks()),
             CheckGroup(title: L("Runs Automatically"), checks: [launchItems(), systemExtensions(), management()]),
